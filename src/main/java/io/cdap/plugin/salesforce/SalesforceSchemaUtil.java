@@ -41,6 +41,9 @@ public class SalesforceSchemaUtil {
 
   public static final Set<FieldType> COMPOUND_FIELDS = ImmutableSet.of(FieldType.address, FieldType.location);
 
+  private static final Set<FieldType> EXACT_DECIMAL_TYPES =
+    ImmutableSet.of(FieldType.currency, FieldType.percent, FieldType._double);
+
   private static final Map<FieldType, Schema> SALESFORCE_TYPE_TO_CDAP_SCHEMA =
     new ImmutableMap.Builder<FieldType, Schema>()
     .put(FieldType._boolean, Schema.of(Schema.Type.BOOLEAN))
@@ -62,10 +65,14 @@ public class SalesforceSchemaUtil {
       .collect(Collectors.collectingAndThen(Collectors.toSet(), ImmutableSet::copyOf));
 
   private static final Set<Schema.LogicalType> SUPPORTED_LOGICAL_TYPES =
-    SALESFORCE_TYPE_TO_CDAP_SCHEMA.values().stream()
-      .map(Schema::getLogicalType)
-      .filter(Objects::nonNull)
-      .collect(Collectors.collectingAndThen(Collectors.toSet(), ImmutableSet::copyOf));
+    ImmutableSet.<Schema.LogicalType>builder()
+      .addAll(
+        SALESFORCE_TYPE_TO_CDAP_SCHEMA.values().stream()
+          .map(Schema::getLogicalType)
+          .filter(Objects::nonNull)
+          .collect(Collectors.toSet()))
+      .add(Schema.LogicalType.DECIMAL)
+      .build();
 
   private static final Schema DEFAULT_SCHEMA = Schema.of(Schema.Type.STRING);
 
@@ -114,11 +121,28 @@ public class SalesforceSchemaUtil {
   public static Schema getSchema(AuthenticatorCredentials credentials, SObjectDescriptor sObjectDescriptor,
                                  boolean setAllFieldsNullable)
     throws ConnectionException {
+    return getSchema(credentials, sObjectDescriptor, setAllFieldsNullable, true);
+  }
+
+  /**
+   * Connects to Salesforce and obtains description of sObjects needed to determine schema field types.
+   * Based on this information, creates schema for the fields used in sObject descriptor.
+   *
+   * @param credentials connection credentials
+   * @param sObjectDescriptor sObject descriptor
+   * @param setAllFieldsNullable set all fields nullable by default
+   * @param legacyMapping if true, maps currency/percent/_double to DOUBLE; if false, maps them to DECIMAL
+   * @return CDAP schema
+   * @throws ConnectionException if unable to connect to Salesforce
+   */
+  public static Schema getSchema(AuthenticatorCredentials credentials, SObjectDescriptor sObjectDescriptor,
+                                 boolean setAllFieldsNullable, boolean legacyMapping)
+    throws ConnectionException {
     PartnerConnection partnerConnection = SalesforceConnectionUtil.getPartnerConnection(credentials);
     SObjectsDescribeResult describeResult = SObjectsDescribeResult.of(partnerConnection,
       sObjectDescriptor.getName(), sObjectDescriptor.getFeaturedSObjects());
 
-    return getSchemaWithFields(sObjectDescriptor, describeResult, setAllFieldsNullable);
+    return getSchemaWithFields(sObjectDescriptor, describeResult, setAllFieldsNullable, legacyMapping);
   }
 
   /**
@@ -132,19 +156,19 @@ public class SalesforceSchemaUtil {
       Schema fieldSchema = field.getSchema();
       fieldSchema = fieldSchema.isNullable() ? fieldSchema.getNonNullable() : fieldSchema;
 
-      if (!SUPPORTED_TYPES.contains(fieldSchema.getType())) {
+      Schema.LogicalType logicalType = fieldSchema.getLogicalType();
+      if (logicalType != null) {
+        if (!SUPPORTED_LOGICAL_TYPES.contains(logicalType)) {
+          collector.addFailure(
+            String.format("Field '%s' is of unsupported type '%s'.", field.getName(), fieldSchema.getDisplayName()),
+            String.format("Supported types are: '%s'", SUPPORTED_LOGICAL_TYPES.stream().map(Enum::name)
+              .collect(Collectors.joining(", "))))
+            .withOutputSchemaField(field.getName()).withInputSchemaField(field.getName());
+        }
+      } else if (!SUPPORTED_TYPES.contains(fieldSchema.getType())) {
         collector.addFailure(
           String.format("Field '%s' is of unsupported type '%s'.", field.getName(), fieldSchema.getDisplayName()),
           String.format("Supported types are: '%s'", SUPPORTED_TYPES.stream().map(Enum::name)
-            .collect(Collectors.joining(", "))))
-          .withOutputSchemaField(field.getName()).withInputSchemaField(field.getName());
-      }
-
-      Schema.LogicalType logicalType = fieldSchema.getLogicalType();
-      if (logicalType != null && !SUPPORTED_LOGICAL_TYPES.contains(logicalType)) {
-        collector.addFailure(
-          String.format("Field '%s' is of unsupported type '%s'.", field.getName(), fieldSchema.getDisplayName()),
-          String.format("Supported types are: '%s'", SUPPORTED_LOGICAL_TYPES.stream().map(Enum::name)
             .collect(Collectors.joining(", "))))
           .withOutputSchemaField(field.getName()).withInputSchemaField(field.getName());
       }
@@ -213,13 +237,29 @@ public class SalesforceSchemaUtil {
                                            SObjectsDescribeResult describeResult,
                                            boolean setAllFieldsNullable) {
     return getSchemaWithFields(sObjectDescriptor, describeResult,
-            Collections.emptyList(), setAllFieldsNullable);
+            Collections.emptyList(), setAllFieldsNullable, true);
+  }
+
+  public static Schema getSchemaWithFields(SObjectDescriptor sObjectDescriptor,
+                                           SObjectsDescribeResult describeResult,
+                                           boolean setAllFieldsNullable,
+                                           boolean legacyMapping) {
+    return getSchemaWithFields(sObjectDescriptor, describeResult,
+            Collections.emptyList(), setAllFieldsNullable, legacyMapping);
   }
 
   public static Schema getSchemaWithFields(SObjectDescriptor sObjectDescriptor,
                                            SObjectsDescribeResult describeResult,
                                            List<String> topLevelParents,
                                            boolean setAllFieldsNullable) {
+    return getSchemaWithFields(sObjectDescriptor, describeResult, topLevelParents, setAllFieldsNullable, true);
+  }
+
+  public static Schema getSchemaWithFields(SObjectDescriptor sObjectDescriptor,
+                                           SObjectsDescribeResult describeResult,
+                                           List<String> topLevelParents,
+                                           boolean setAllFieldsNullable,
+                                           boolean legacyMapping) {
     List<Schema.Field> schemaFields = new ArrayList<>();
 
     for (SObjectDescriptor.FieldDescriptor fieldDescriptor : sObjectDescriptor.getFields()) {
@@ -238,7 +278,7 @@ public class SalesforceSchemaUtil {
               fieldDescriptor.getFullName(), parentsPath));
         }
 
-        fieldSchema = createFieldSchema(field, fieldDescriptor.hasParents(), setAllFieldsNullable);
+        fieldSchema = createFieldSchema(field, fieldDescriptor.hasParents(), setAllFieldsNullable, legacyMapping);
       }
 
       Schema queryFieldSchema = functionType.getSchema(fieldSchema);
@@ -274,7 +314,7 @@ public class SalesforceSchemaUtil {
      */
     for (SObjectDescriptor childSObject : sObjectDescriptor.getChildSObjects()) {
       Schema childSchema = getSchemaWithFields(childSObject, describeResult,
-              Collections.singletonList(sObjectDescriptor.getName()), setAllFieldsNullable);
+              Collections.singletonList(sObjectDescriptor.getName()), setAllFieldsNullable, legacyMapping);
 
       String childName = normalizeAvroName(childSObject.getName());
       Schema.Field childField = Schema.Field.of(childName,
@@ -288,8 +328,16 @@ public class SalesforceSchemaUtil {
 
   // Setting all the child columns as Nullable as in child object these fields can be mandatory but its reference
   // object in parent class can be null.
-  private static Schema createFieldSchema(Field field, boolean isChild, boolean setAllFieldsNullable) {
-    Schema fieldSchema = SALESFORCE_TYPE_TO_CDAP_SCHEMA.getOrDefault(field.getType(), DEFAULT_SCHEMA);
+  private static Schema createFieldSchema(Field field, boolean isChild, boolean setAllFieldsNullable,
+                                          boolean legacyMapping) {
+    Schema fieldSchema;
+    if (!legacyMapping && EXACT_DECIMAL_TYPES.contains(field.getType()) && field.getPrecision() > 0) {
+      int scale = Math.max(field.getScale(), 0);
+      int precision = Math.max(field.getPrecision(), scale);
+      fieldSchema = Schema.decimalOf(precision, scale);
+    } else {
+      fieldSchema = SALESFORCE_TYPE_TO_CDAP_SCHEMA.getOrDefault(field.getType(), DEFAULT_SCHEMA);
+    }
     return field.isNillable() || isChild || setAllFieldsNullable ?
             Schema.nullableOf(fieldSchema) : fieldSchema;
   }

@@ -227,6 +227,20 @@ public class SalesforceBatchSource extends
    */
   public static Schema getSchema(SalesforceSourceConfig config, OAuthInfo oAuthInfo,
                                  boolean setAllFieldsNullable) {
+    return getSchema(config, oAuthInfo, setAllFieldsNullable, true);
+  }
+
+  /**
+   * Get Salesforce schema by query, with options for field nullability and legacy numeric mapping.
+   *
+   * @param config Salesforce Source Batch config
+   * @param oAuthInfo OAuth info
+   * @param setAllFieldsNullable set all custom fields nullable by default
+   * @param legacyMapping if true, maps currency/percent/_double to DOUBLE; if false, maps them to DECIMAL
+   * @return schema calculated from query
+   */
+  public static Schema getSchema(SalesforceSourceConfig config, OAuthInfo oAuthInfo,
+                                 boolean setAllFieldsNullable, boolean legacyMapping) {
     String query = config.getQuery(System.currentTimeMillis(), oAuthInfo);
     SObjectDescriptor sObjectDescriptor = SObjectDescriptor.fromQuery(query);
     try {
@@ -239,7 +253,7 @@ public class SalesforceBatchSource extends
                                                 config.getConnection().getMaxRetryDuration(),
                                                 config.getConnection().getMaxRetryCount(),
                                                 config.getConnection().isRetryOnBackendError());
-      return SalesforceSchemaUtil.getSchema(credentials, sObjectDescriptor, setAllFieldsNullable);
+      return SalesforceSchemaUtil.getSchema(credentials, sObjectDescriptor, setAllFieldsNullable, legacyMapping);
     } catch (ConnectionException e) {
       String errorMessage = SalesforceConnectionUtil.getSalesforceErrorMessageFromException(e);
       throw new RuntimeException(

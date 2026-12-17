@@ -45,7 +45,11 @@ public enum SalesforceFunctionType {
   NUMERIC(false) {
     @Override
     public Schema getSchema(Schema fieldSchema) {
-      Schema.Type type = fieldSchema.isNullable() ? fieldSchema.getNonNullable().getType() : fieldSchema.getType();
+      Schema nonNullable = fieldSchema.isNullable() ? fieldSchema.getNonNullable() : fieldSchema;
+      if (nonNullable.getLogicalType() == Schema.LogicalType.DECIMAL) {
+        return fieldSchema;
+      }
+      Schema.Type type = nonNullable.getType();
       switch (type) {
         case INT:
         case LONG:

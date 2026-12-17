@@ -23,6 +23,7 @@ import io.cdap.plugin.salesforce.SalesforceSchemaUtil;
 import io.cdap.plugin.salesforce.SalesforceTransformUtil;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -47,7 +48,18 @@ public class MapToRecordTransformer {
       if (field == null) {
         continue;
       }
-      builder.set(field.getName(), convertValue(field.getName(), entry.getValue(), field.getSchema()));
+      Schema fieldSchema = field.getSchema();
+      Schema nonNullableSchema = fieldSchema.isNullable() ? fieldSchema.getNonNullable() : fieldSchema;
+      if (nonNullableSchema.getLogicalType() == Schema.LogicalType.DECIMAL) {
+        BigDecimal decimalValue = convertDecimalValue(field.getName(), entry.getValue(), fieldSchema);
+        if (decimalValue == null) {
+          builder.set(field.getName(), null);
+        } else {
+          builder.setDecimal(field.getName(), decimalValue);
+        }
+      } else {
+        builder.set(field.getName(), convertValue(field.getName(), entry.getValue(), fieldSchema));
+      }
     }
   }
 
@@ -69,7 +81,11 @@ public class MapToRecordTransformer {
     }
 
     Schema.LogicalType logicalType = fieldSchema.getLogicalType();
-    if (fieldSchema.getLogicalType() != null) {
+    if (logicalType == Schema.LogicalType.DECIMAL) {
+      BigDecimal decimalValue = convertDecimalValue(fieldName, value, fieldSchema);
+      return decimalValue == null ? null : decimalValue.unscaledValue().toByteArray();
+    }
+    if (logicalType != null) {
       return SalesforceTransformUtil.transformLogicalType(fieldName, logicalType, String.valueOf(value));
     }
 
@@ -109,6 +125,29 @@ public class MapToRecordTransformer {
     throw new UnexpectedFormatException(
       String.format("Unsupported schema type: '%s' for field: '%s'. Supported types are 'boolean, int, long, float,"
                       + "double, string, record, array'.", fieldSchema, fieldName));
+  }
+
+  private BigDecimal convertDecimalValue(String fieldName, Object value, Schema fieldSchema) {
+    boolean nullable = fieldSchema.isNullable();
+    Schema nonNullableSchema = nullable ? fieldSchema.getNonNullable() : fieldSchema;
+    if (value == null) {
+      if (nullable) {
+        return null;
+      }
+      throw new RuntimeException(
+        String.format("Found null value for non nullable field %s", fieldName));
+    }
+    if (value instanceof String && Strings.isNullOrEmpty(((String) value).trim())) {
+      if (nullable) {
+        return null;
+      }
+      throw new RuntimeException(
+        String.format("Found null value for non nullable field %s", fieldName));
+    }
+    BigDecimal rawDecimal = value instanceof BigDecimal
+      ? (BigDecimal) value
+      : new BigDecimal(String.valueOf(value).trim());
+    return rawDecimal.setScale(nonNullableSchema.getScale(), RoundingMode.HALF_UP);
   }
 
   private <T> T castValue(Object value, String fieldName, Class<T> clazz) {
