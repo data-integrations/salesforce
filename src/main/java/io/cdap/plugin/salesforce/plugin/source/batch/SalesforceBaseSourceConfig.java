@@ -41,6 +41,7 @@ import io.cdap.plugin.salesforce.plugin.SalesforceConnectorBaseConfig;
 import io.cdap.plugin.salesforce.plugin.SalesforceConnectorInfo;
 import io.cdap.plugin.salesforce.plugin.connector.SalesforceConnectorConfig;
 import io.cdap.plugin.salesforce.plugin.source.batch.util.SalesforceSourceConstants;
+import io.cdap.plugin.salesforce.plugin.source.batch.util.SalesforceSplitUtil;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -316,9 +317,18 @@ public abstract class SalesforceBaseSourceConfig extends ReferencePluginConfig {
   }
 
   private void validateOperationProperty(String propertyName, String operation) {
+    if (operation == null) {
+      throw new InvalidConfigException(
+        "Invalid Query Operation: 'null'. Valid operation values are query and queryAll.", propertyName);
+    }
     try {
-      OperationEnum.valueOf(operation);
-    } catch (InvalidConfigException e) {
+      OperationEnum operationEnum = OperationEnum.valueOf(operation);
+      if (!SalesforceSplitUtil.ALLOWED_QUERY_OPERATIONS.contains(operationEnum)) {
+        throw new InvalidConfigException(
+          String.format("Invalid Query Operation: '%s'. Valid operation values are query and queryAll.",
+                        operation), propertyName);
+      }
+    } catch (IllegalArgumentException e) {
       throw new InvalidConfigException(
         String.format("Invalid Query Operation: '%s'. Valid operation values are query and queryAll.",
                       operation), propertyName);
