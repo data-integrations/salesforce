@@ -15,6 +15,7 @@
  */
 package io.cdap.plugin.salesforce.plugin.source.batch.util;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Strings;
 import com.sforce.async.AsyncApiException;
 import com.sforce.async.AsyncExceptionCode;
@@ -49,6 +50,8 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -59,6 +62,9 @@ import java.util.stream.Stream;
  * Utility class which provides methods to generate Salesforce splits for a query.
  */
 public final class SalesforceSplitUtil {
+
+  public static final Set<OperationEnum> ALLOWED_QUERY_OPERATIONS =
+    Collections.unmodifiableSet(EnumSet.of(OperationEnum.query, OperationEnum.queryAll));
 
   private static final Logger LOG = LoggerFactory.getLogger(SalesforceSplitUtil.class);
 
@@ -231,13 +237,22 @@ public final class SalesforceSplitUtil {
     }
   }
 
-  private static OperationEnum getOperationEnum(String operation) {
-    try {
-      return OperationEnum.valueOf(operation);
-    } catch (IllegalArgumentException ex) {
-      throw new InvalidConfigException("Unsupported value for operation: " + operation,
-                                       SalesforceSourceConstants.PROPERTY_OPERATION);
+  @VisibleForTesting
+  static OperationEnum getOperationEnum(String operation) {
+    if (operation != null) {
+      try {
+        OperationEnum operationEnum = OperationEnum.valueOf(operation);
+        if (ALLOWED_QUERY_OPERATIONS.contains(operationEnum)) {
+          return operationEnum;
+        }
+      } catch (IllegalArgumentException ex) {
+        // Fall through to throw InvalidConfigException below.
+      }
     }
+    throw new InvalidConfigException(
+      String.format("Unsupported value for operation: %s. Valid operation values are query and queryAll.",
+                    operation),
+      SalesforceSourceConstants.PROPERTY_OPERATION);
   }
 
   public static RetryPolicy<Object> getRetryPolicy(Long initialRetryDuration, Long maxRetryDuration,
