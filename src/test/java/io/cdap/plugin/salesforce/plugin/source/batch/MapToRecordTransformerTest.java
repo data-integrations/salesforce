@@ -22,6 +22,7 @@ import io.cdap.cdap.api.data.schema.Schema;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -118,5 +119,42 @@ public class MapToRecordTransformerTest {
     records.put("double_field", null);
     MapToRecordTransformer recordTransformer = new MapToRecordTransformer();
     recordTransformer.transform(schema, records);
+  }
+
+  @Test
+  public void testTransformDecimalPreservesPrecisionAbove2To53() {
+    Schema schema = Schema.recordOf(
+      "output",
+      Schema.Field.of("large_currency", Schema.nullableOf(Schema.decimalOf(18, 2))),
+      Schema.Field.of("above_2_53_int", Schema.nullableOf(Schema.decimalOf(18, 0))),
+      Schema.Field.of("tenth", Schema.nullableOf(Schema.decimalOf(10, 2))),
+      Schema.Field.of("negative", Schema.nullableOf(Schema.decimalOf(10, 2))),
+      Schema.Field.of("scientific", Schema.nullableOf(Schema.decimalOf(18, 2))),
+      Schema.Field.of("whole_scaled", Schema.nullableOf(Schema.decimalOf(10, 2))),
+      Schema.Field.of("empty_csv", Schema.nullableOf(Schema.decimalOf(10, 2))),
+      Schema.Field.of("null_val", Schema.nullableOf(Schema.decimalOf(10, 2))),
+      Schema.Field.of("high_scale", Schema.nullableOf(Schema.decimalOf(18, 12))));
+
+    Map<String, Object> record = new HashMap<>();
+    record.put("large_currency", "9999999999999999.99");
+    record.put("above_2_53_int", "9007199254740993");
+    record.put("tenth", "0.1");
+    record.put("negative", "-12345.67");
+    record.put("scientific", "1.5E7");
+    record.put("whole_scaled", "100");
+    record.put("empty_csv", "");
+    record.put("null_val", null);
+    record.put("high_scale", "123456.123456789012");
+
+    StructuredRecord result = new MapToRecordTransformer().transform(schema, record);
+    Assert.assertEquals(new BigDecimal("9999999999999999.99"), result.getDecimal("large_currency"));
+    Assert.assertEquals(new BigDecimal("9007199254740993"), result.getDecimal("above_2_53_int"));
+    Assert.assertEquals(new BigDecimal("0.10"), result.getDecimal("tenth"));
+    Assert.assertEquals(new BigDecimal("-12345.67"), result.getDecimal("negative"));
+    Assert.assertEquals(new BigDecimal("15000000.00"), result.getDecimal("scientific"));
+    Assert.assertEquals(new BigDecimal("100.00"), result.getDecimal("whole_scaled"));
+    Assert.assertNull(result.get("empty_csv"));
+    Assert.assertNull(result.get("null_val"));
+    Assert.assertEquals(new BigDecimal("123456.123456789012"), result.getDecimal("high_scale"));
   }
 }

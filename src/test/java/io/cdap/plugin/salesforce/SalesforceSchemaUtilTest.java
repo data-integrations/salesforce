@@ -419,4 +419,66 @@ public class SalesforceSchemaUtilTest {
     Assert.assertEquals("Id", csvRecord.getColumnNames().get(0));
     Assert.assertEquals("normal value", csvRecord.getValues().get(2));
   }
+
+  @Test
+  public void testGetSchemaWithFieldsLegacyMappingDisabled() {
+    String opportunity = "Opportunity";
+    List<SObjectDescriptor.FieldDescriptor> fieldDescriptors = Arrays.asList(
+      new SObjectDescriptor.FieldDescriptor(Collections.singletonList("Amount"), null, SalesforceFunctionType.NONE),
+      new SObjectDescriptor.FieldDescriptor(Collections.singletonList("Percent"), null, SalesforceFunctionType.NONE),
+      new SObjectDescriptor.FieldDescriptor(Collections.singletonList("Rate"), null, SalesforceFunctionType.NONE),
+      new SObjectDescriptor.FieldDescriptor(Collections.singletonList("FormulaAmt"), null, SalesforceFunctionType.NONE),
+      new SObjectDescriptor.FieldDescriptor(Collections.singletonList("Amount"), "SumAmt",
+                                            SalesforceFunctionType.NUMERIC));
+    SObjectDescriptor descriptor = new SObjectDescriptor(opportunity, fieldDescriptors, Collections.emptyList());
+
+    Map<String, Field> fields = new LinkedHashMap<>();
+    fields.put("Amount", getNumericField("Amount", FieldType.currency, 18, 2, true));
+    fields.put("Percent", getNumericField("Percent", FieldType.percent, 18, 4, true));
+    fields.put("Rate", getNumericField("Rate", FieldType._double, 18, 12, true));
+    fields.put("FormulaAmt", getNumericField("FormulaAmt", FieldType.currency, 0, 0, true));
+    SObjectsDescribeResult describeResult = SObjectsDescribeResult.of(ImmutableMap.of(opportunity, fields));
+
+    Schema legacySchema = SalesforceSchemaUtil.getSchemaWithFields(descriptor, describeResult, true, true);
+    Assert.assertEquals(Schema.nullableOf(Schema.of(Schema.Type.DOUBLE)),
+                        legacySchema.getField("Amount").getSchema());
+
+    Schema exactSchema = SalesforceSchemaUtil.getSchemaWithFields(descriptor, describeResult, true, false);
+    Assert.assertEquals(Schema.nullableOf(Schema.decimalOf(18, 2)),
+                        exactSchema.getField("Amount").getSchema());
+    Assert.assertEquals(Schema.nullableOf(Schema.decimalOf(18, 4)),
+                        exactSchema.getField("Percent").getSchema());
+    Assert.assertEquals(Schema.nullableOf(Schema.decimalOf(18, 12)),
+                        exactSchema.getField("Rate").getSchema());
+    // precision=0, scale=0 formula field falls back to DOUBLE to avoid fractional truncation
+    Assert.assertEquals(Schema.nullableOf(Schema.of(Schema.Type.DOUBLE)),
+                        exactSchema.getField("FormulaAmt").getSchema());
+    // SUM(Amount) preserves DECIMAL instead of crashing on physical BYTES
+    Assert.assertEquals(Schema.nullableOf(Schema.decimalOf(18, 2)),
+                        exactSchema.getField("SumAmt").getSchema());
+    new org.apache.avro.Schema.Parser().parse(exactSchema.toString());
+  }
+
+  @Test
+  public void testValidateDecimalFieldSchemaAcceptedWhileRawBytesRejected() {
+    Schema validDecimalSchema = Schema.recordOf(
+      "schema",
+      Schema.Field.of("Amount", Schema.nullableOf(Schema.decimalOf(18, 2))),
+      Schema.Field.of("HighScale", Schema.decimalOf(18, 12)));
+    MockFailureCollector validCollector = new MockFailureCollector();
+    SalesforceSchemaUtil.validateFieldSchemas(validDecimalSchema, validCollector);
+    Assert.assertEquals(0, validCollector.getValidationFailures().size());
+
+    Schema rawBytesSchema = Schema.recordOf("schema", Schema.Field.of("RawBytes", Schema.of(Schema.Type.BYTES)));
+    MockFailureCollector invalidCollector = new MockFailureCollector();
+    SalesforceSchemaUtil.validateFieldSchemas(rawBytesSchema, invalidCollector);
+    Assert.assertEquals(1, invalidCollector.getValidationFailures().size());
+  }
+
+  private Field getNumericField(String name, FieldType type, int precision, int scale, boolean isNillable) {
+    Field field = getFieldWithType(name, type, isNillable);
+    field.setPrecision(precision);
+    field.setScale(scale);
+    return field;
+  }
 }
