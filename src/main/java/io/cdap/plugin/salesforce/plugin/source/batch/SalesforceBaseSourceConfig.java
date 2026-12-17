@@ -317,22 +317,19 @@ public abstract class SalesforceBaseSourceConfig extends ReferencePluginConfig {
   }
 
   private void validateOperationProperty(String propertyName, String operation) {
-    if (operation == null) {
-      throw new InvalidConfigException(
-        "Invalid Query Operation: 'null'. Valid operation values are query and queryAll.", propertyName);
-    }
-    try {
-      OperationEnum operationEnum = OperationEnum.valueOf(operation);
-      if (!SalesforceSplitUtil.ALLOWED_QUERY_OPERATIONS.contains(operationEnum)) {
-        throw new InvalidConfigException(
-          String.format("Invalid Query Operation: '%s'. Valid operation values are query and queryAll.",
-                        operation), propertyName);
+    if (operation != null) {
+      try {
+        OperationEnum operationEnum = OperationEnum.valueOf(operation);
+        if (SalesforceSplitUtil.ALLOWED_QUERY_OPERATIONS.contains(operationEnum)) {
+          return;
+        }
+      } catch (IllegalArgumentException e) {
+        // Fall through to throw InvalidConfigException below.
       }
-    } catch (IllegalArgumentException e) {
-      throw new InvalidConfigException(
-        String.format("Invalid Query Operation: '%s'. Valid operation values are query and queryAll.",
-                      operation), propertyName);
     }
+    throw new InvalidConfigException(
+      String.format("Invalid Query Operation: '%s'. Valid operation values are query and queryAll.",
+                    operation), propertyName);
   }
 
   private void validateRangeFilterProperty(String propertyName, Map<ChronoUnit, Integer> rangeValue) {

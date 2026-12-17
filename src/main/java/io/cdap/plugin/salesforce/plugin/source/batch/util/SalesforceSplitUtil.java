@@ -239,26 +239,20 @@ public final class SalesforceSplitUtil {
 
   @VisibleForTesting
   static OperationEnum getOperationEnum(String operation) {
-    if (operation == null) {
-      throw new InvalidConfigException("Unsupported value for operation: null. "
-                                         + "Valid operation values are query and queryAll.",
-                                       SalesforceSourceConstants.PROPERTY_OPERATION);
-    }
-    try {
-      OperationEnum operationEnum = OperationEnum.valueOf(operation);
-      if (!ALLOWED_QUERY_OPERATIONS.contains(operationEnum)) {
-        throw new InvalidConfigException(
-          String.format("Unsupported value for operation: %s. Valid operation values are query and queryAll.",
-                        operation),
-          SalesforceSourceConstants.PROPERTY_OPERATION);
+    if (operation != null) {
+      try {
+        OperationEnum operationEnum = OperationEnum.valueOf(operation);
+        if (ALLOWED_QUERY_OPERATIONS.contains(operationEnum)) {
+          return operationEnum;
+        }
+      } catch (IllegalArgumentException ex) {
+        // Fall through to throw InvalidConfigException below.
       }
-      return operationEnum;
-    } catch (IllegalArgumentException ex) {
-      throw new InvalidConfigException(
-        String.format("Unsupported value for operation: %s. Valid operation values are query and queryAll.",
-                      operation),
-        SalesforceSourceConstants.PROPERTY_OPERATION);
     }
+    throw new InvalidConfigException(
+      String.format("Unsupported value for operation: %s. Valid operation values are query and queryAll.",
+                    operation),
+      SalesforceSourceConstants.PROPERTY_OPERATION);
   }
 
   public static RetryPolicy<Object> getRetryPolicy(Long initialRetryDuration, Long maxRetryDuration,
